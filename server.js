@@ -19,12 +19,23 @@ for (const [name, value] of Object.entries({
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
 }
 
+function log(event, details = {}) {
+  console.log(JSON.stringify({
+    time: new Date().toISOString(),
+    event,
+    ...details
+  }));
+}
+
 async function askHermes(question) {
-  const baseUrl = HERMES_BASE_URL.replace(/\/+$/, "");
+  const baseUrl = HERMES_BASE_URL.replace(/\\/+$/, "");
   const endpoint = baseUrl.endsWith("/chat/completions")
     ? baseUrl
     : `${baseUrl}/chat/completions`;
 
+  log("hermes.request.started", { endpoint, model: HERMES_MODEL, questionLength: question.length });
+
+  const startedAt = Date.now();
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -49,6 +60,11 @@ async function askHermes(question) {
     signal: AbortSignal.timeout(20000)
   });
 
+  log("hermes.response.received", {
+    status: response.status,
+    durationMs: Date.now() - startedAt
+  });
+
   if (!response.ok) {
     const details = (await response.text()).slice(0, 1000);
     throw new Error(`Hermes API error ${response.status}: ${details}`);
@@ -59,6 +75,7 @@ async function askHermes(question) {
   if (typeof answer !== "string" || !answer.trim()) {
     throw new Error("Hermes returned an empty or unsupported response");
   }
+  log("hermes.response.success", { answerLength: answer.trim().length });
   return answer.trim().slice(0, 7000);
 }
 
@@ -77,6 +94,7 @@ const LaunchHandler = {
     return Alexa.getRequestType(input.requestEnvelope) === "LaunchRequest";
   },
   handle() {
+    log("alexa.launch");
     return speak("Hallo! Ich bin dein Family Agent. Was möchtest du wissen?", false);
   }
 };
@@ -88,12 +106,23 @@ const AskHermesHandler = {
   },
   async handle(input) {
     const question = Alexa.getSlotValue(input.requestEnvelope, "query");
-    if (!question?.trim()) return speak("Was möchtest du wissen?", false);
+    log("alexa.ask_hermes", {
+      intent: "AskHermesIntent",
+      slotPresent: Boolean(question?.trim()),
+      questionLength: question?.length || 0
+    });
+
+    if (!question?.trim()) {
+      log("alexa.ask_hermes.missing_slot");
+      return speak("Was möchtest du wissen?", false);
+    }
 
     try {
-      return speak(await askHermes(question.trim()));
+      const answer = await askHermes(question.trim());
+      log("alexa.ask_hermes.success");
+      return speak(answer);
     } catch (error) {
-      console.error("Hermes request failed:", error.message);
+      log("alexa.ask_hermes.failed", { error: error.message });
       return speak(
         "Entschuldigung, ich kann den Family Agent gerade nicht erreichen."
       );
@@ -107,6 +136,7 @@ const HelpHandler = {
       Alexa.getIntentName(input.requestEnvelope) === "AMAZON.HelpIntent";
   },
   handle() {
+    log("alexa.help");
     return speak(
       "Du kannst mich zum Beispiel nach dem Wetter, Familienplänen oder KI-Neuigkeiten fragen.",
       false
@@ -121,6 +151,7 @@ const StopHandler = {
     return name === "AMAZON.StopIntent" || name === "AMAZON.CancelIntent";
   },
   handle() {
+    log("alexa.stop");
     return speak("Auf Wiedersehen!");
   }
 };
@@ -130,6 +161,7 @@ const SessionEndedHandler = {
     return Alexa.getRequestType(input.requestEnvelope) === "SessionEndedRequest";
   },
   handle() {
+    log("alexa.session_ended");
     return { version: "1.0", response: { shouldEndSession: true } };
   }
 };
@@ -139,7 +171,7 @@ const ErrorHandler = {
     return true;
   },
   handle(_input, error) {
-    console.error("Alexa request failed:", error?.message || error);
+    log("alexa.handler_error", { error: error?.message || String(error) });
     return speak("Entschuldigung, es ist ein Fehler aufgetreten.");
   }
 };
@@ -159,13 +191,22 @@ const skill = Alexa.SkillBuilders.custom()
 const adapter = new ExpressAdapter(skill, true, true);
 
 app.get("/health", (_req, res) => {
+  log("http.health_check");
   res.status(200).json({ status: "ok" });
 });
 
-// Do not parse the body before the ASK adapter: signature verification needs
-// the original request body.
-app.post("/", adapter.getRequestHandlers());
+// Log every Alexa HTTP request without reading or parsing its body.
+// The ASK adapter must receive the original body for signature verification.
+app.post("/", (req, res, next) => {
+  log("http.alexa_post_received", {
+    method: req.method,
+    path: req.path,
+    contentType: req.headers["content-type"] || null,
+    requestId: req.headers["x-amzn-requestid"] || null
+  });
+  next();
+}, adapter.getRequestHandlers());
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Alexa Bridge listening on port ${PORT}`);
+  log("server.started", { port: PORT });
 });
