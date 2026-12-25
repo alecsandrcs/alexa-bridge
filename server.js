@@ -14,7 +14,7 @@ for (const [name, value] of Object.entries({
 }
 const base = HERMES_BASE_URL.replace(/\/+$/, "");
 const endpoint = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
-const revision = "family-ai-4";
+const revision = "family-ai-5";
 const prompt = "Sag zum Beispiel: Frage, warum ist der Himmel blau?";
 
 function log(event, details = {}) {
@@ -28,10 +28,42 @@ function speak(text, end = false) {
   return response;
 }
 
-const url = new URL(endpoint);
-if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
-    url.search || url.hash || /[\r\n]/.test(HERMES_API_KEY)) {
-  throw new Error("Check HERMES_BASE_URL and HERMES_API_KEY");
+const dns = require("node:dns").promises;
+const net = require("node:net");
+function parseEndpoint() {
+  let parsed;
+  try {
+    if (endpoint.includes("$" + "{{")) throw Error();
+    parsed = new URL(endpoint);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username ||
+        parsed.password || parsed.search || parsed.hash || !parsed.hostname ||
+        /[\s{}]/.test(endpoint)) throw Error();
+  } catch {
+    log("hermes.config.invalid", { field: "HERMES_BASE_URL",
+      unresolvedReference: endpoint.includes("$" + "{{") });
+    throw new Error("Invalid HERMES_BASE_URL. Expected http://hermes-agent.railway.internal:8642/v1");
+  }
+  return parsed;
+}
+const url = parseEndpoint();
+const host = url.hostname.replace(/^\[|\]$/g, "");
+const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+async function diagnose() {
+  log("hermes.target", { expectedHost: host === "hermes-agent.railway.internal",
+    expectedPath: url.pathname === "/v1/chat/completions", port, protocol: url.protocol });
+  await Promise.all([4,6].map(async family => {
+    try {
+      const {address} = await dns.lookup(host, {family});
+      log("hermes.dns", {family, ok:true});
+      await new Promise((resolve,reject) => {
+        const socket = net.createConnection({host:address, port, family});
+        socket.once("error", reject);
+        socket.setTimeout(2500, () => socket.destroy(Object.assign(Error(), {code:"ETIMEDOUT"})));
+        socket.once("connect", () => {socket.destroy(); resolve();});
+      }).then(() => log("hermes.tcp", {family, port, ok:true}),
+        e => log("hermes.tcp", {family, port, ok:false, ...failureInfo(e)}));
+    } catch (e) { log("hermes.dns", {family, ok:false, ...failureInfo(e)}); }
+  }));
 }
 
 // Keep the transcript scoped to one Alexa session. The memory scope is per
@@ -223,6 +255,7 @@ app.post("/", (req, res, next) => {
 if (require.main === module) {
   app.listen(PORT, "0.0.0.0", () => {
     log("server.started", { port: PORT, revision });
+    void diagnose();
     void checkHermes();
   });
 }
