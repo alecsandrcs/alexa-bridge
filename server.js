@@ -179,6 +179,26 @@ const AskHermesHandler = {
   }
 };
 
+const FallbackHandler = {
+  canHandle(input) {
+    return Alexa.getRequestType(input.requestEnvelope) === "IntentRequest" &&
+      Alexa.getIntentName(input.requestEnvelope) === "AMAZON.FallbackIntent";
+  },
+  handle(input) {
+    const request = input.requestEnvelope.request || {};
+    log("alexa.fallback", {
+      requestId: request.requestId || null,
+      intentName: request.intent?.name || "AMAZON.FallbackIntent",
+      locale: request.locale || null
+    });
+    return speak(
+      "Das habe ich nicht verstanden. Bitte formuliere deine Frage anders.",
+      false,
+      "Du kannst mich zum Beispiel etwas fragen oder sagen: Frage, wie funktioniert künstliche Intelligenz?"
+    );
+  }
+};
+
 const HelpHandler = {
   canHandle(input) {
     return Alexa.getRequestType(input.requestEnvelope) === "IntentRequest" &&
@@ -209,8 +229,13 @@ const SessionEndedHandler = {
   canHandle(input) {
     return Alexa.getRequestType(input.requestEnvelope) === "SessionEndedRequest";
   },
-  handle() {
-    log("alexa.session_ended");
+  handle(input) {
+    const request = input.requestEnvelope.request || {};
+    log("alexa.session_ended", {
+      requestId: request.requestId || null,
+      reason: request.reason || null,
+      errorType: request.error?.type || null
+    });
     return { version: "1.0", response: { shouldEndSession: true } };
   }
 };
@@ -232,6 +257,7 @@ const skill = Alexa.SkillBuilders.custom()
   .addRequestHandlers(
     LaunchHandler,
     AskHermesHandler,
+    FallbackHandler,
     HelpHandler,
     StopHandler,
     SessionEndedHandler
