@@ -79,6 +79,29 @@ async function askHermes(question) {
   return answer.trim().slice(0, 7000);
 }
 
+// Log the parsed Alexa envelope after ASK SDK signature verification.
+// Never log the full utterance or session/application secrets.
+const RequestLoggingInterceptor = {
+  process(handlerInput) {
+    const envelope = handlerInput.requestEnvelope || {};
+    const request = envelope.request || {};
+    const intent = request.intent || {};
+    const slots = intent.slots || {};
+    const query = slots.query?.value;
+    log("alexa.request.parsed", {
+      requestType: request.type || null,
+      requestId: request.requestId || null,
+      locale: request.locale || null,
+      intentName: intent.name || null,
+      slotNames: Object.keys(slots),
+      queryPresent: typeof query === "string" && Boolean(query.trim()),
+      queryLength: typeof query === "string" ? query.length : 0,
+      sessionNew: envelope.session?.new ?? null,
+      sessionIdPresent: Boolean(envelope.session?.sessionId)
+    });
+  }
+};
+
 function speak(text, shouldEndSession = true) {
   return {
     version: "1.0",
@@ -178,6 +201,7 @@ const ErrorHandler = {
 
 const skill = Alexa.SkillBuilders.custom()
   .withSkillId(ALEXA_SKILL_ID)
+  .addRequestInterceptors(RequestLoggingInterceptor)
   .addRequestHandlers(
     LaunchHandler,
     AskHermesHandler,
@@ -198,11 +222,27 @@ app.get("/health", (_req, res) => {
 // Log every Alexa HTTP request without reading or parsing its body.
 // The ASK adapter must receive the original body for signature verification.
 app.post("/", (req, res, next) => {
+  const startedAt = Date.now();
   log("http.alexa_post_received", {
     method: req.method,
     path: req.path,
     contentType: req.headers["content-type"] || null,
-    requestId: req.headers["x-amzn-requestid"] || null
+    requestIdHeader: req.headers["x-amzn-requestid"] || null
+  });
+  res.on("finish", () => {
+    log("http.alexa_post_finished", {
+      statusCode: res.statusCode,
+      durationMs: Date.now() - startedAt,
+      contentType: res.getHeader("content-type") || null
+    });
+  });
+  res.on("close", () => {
+    if (!res.writableFinished) {
+      log("http.alexa_post_closed_early", {
+        statusCode: res.statusCode,
+        durationMs: Date.now() - startedAt
+      });
+    }
   });
   next();
 }, adapter.getRequestHandlers());
