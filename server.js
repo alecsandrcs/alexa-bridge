@@ -12,7 +12,7 @@ for (const [name, value] of Object.entries({
 })) {
   if (!value) throw new Error("Missing required environment variable: " + name);
 }
-const base = HERMES_BASE_URL.replace(/\\/+$/, "");
+const base = HERMES_BASE_URL.replace(/\/+$/, "");
 const endpoint = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
 const revision = "family-ai-4";
 const prompt = "Sag zum Beispiel: Frage, warum ist der Himmel blau?";
@@ -30,7 +30,7 @@ function speak(text, end = false) {
 
 const url = new URL(endpoint);
 if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
-    url.search || url.hash || /[\\r\\n]/.test(HERMES_API_KEY)) {
+    url.search || url.hash || /[\r\n]/.test(HERMES_API_KEY)) {
   throw new Error("Check HERMES_BASE_URL and HERMES_API_KEY");
 }
 
@@ -103,7 +103,7 @@ async function askHermes(question, requestId, envelope) {
   const data = await result.json();
   const answer = data?.choices?.[0]?.message?.content;
   if (typeof answer !== "string" || !answer.trim()) throw new Error("Empty Hermes response");
-  const text = answer.trim().slice(0, 7000).replace(/[\\uD800-\\uDBFF]$/, "");
+  const text = answer.trim().slice(0, 7000).replace(/[\uD800-\uDBFF]$/, "");
   log("hermes.response.success", { requestId, answerLength: text.length, durationMs: Date.now() - start });
   return text;
 }
