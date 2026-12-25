@@ -1,4 +1,5 @@
 "use strict";
+const { createHash } = require("node:crypto");
 const express = require("express");
 const Alexa = require("ask-sdk-core");
 const { ExpressAdapter } = require("ask-sdk-express-adapter");
@@ -11,9 +12,9 @@ for (const [name, value] of Object.entries({
 })) {
   if (!value) throw new Error("Missing required environment variable: " + name);
 }
-const base = HERMES_BASE_URL.replace(/\/+$/, "");
+const base = HERMES_BASE_URL.replace(/\\/+$/, "");
 const endpoint = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
-const revision = "family-ai-2";
+const revision = "family-ai-4";
 const prompt = "Sag zum Beispiel: Frage, warum ist der Himmel blau?";
 
 function log(event, details = {}) {
@@ -27,19 +28,67 @@ function speak(text, end = false) {
   return response;
 }
 
-async function askHermes(question, requestId) {
+const url = new URL(endpoint);
+if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+    url.search || url.hash || /[\\r\\n]/.test(HERMES_API_KEY)) {
+  throw new Error("Check HERMES_BASE_URL and HERMES_API_KEY");
+}
+
+// Keep the transcript scoped to one Alexa session. The memory scope is per
+// Alexa account, which may be shared by multiple speakers in a household.
+function sessionHeaders(envelope) {
+  const session = envelope.session;
+  const account = session?.user?.userId || envelope.context?.System?.user?.userId;
+  const digest = value => createHash("sha256").update(value).digest("hex");
+  const headers = {};
+  if (session?.sessionId) {
+    headers["X-Hermes-Session-Id"] = "alexa-" + digest(session.sessionId);
+  }
+  if (account) {
+    headers["X-Hermes-Session-Key"] = "agent:main:alexa:dm:" + digest(account);
+  }
+  return headers;
+}
+
+function failureInfo(error) {
+  const cause = error?.cause;
+  const codes = [error, cause, ...(cause?.errors || [])]
+    .map(e => e?.code).filter(c => typeof c === "string" && /^[A-Z0-9_]{1,64}$/.test(c));
+  return { errorType: error?.name, codes: [...new Set(codes)] };
+}
+
+// One non-blocking probe. Never send a chat message or expose the response body.
+async function checkHermes() {
+  try {
+    const models = new URL("../models", url);
+    const result = await fetch(models, {
+      headers: { Authorization: "Bearer " + HERMES_API_KEY },
+      redirect: "error", signal: AbortSignal.timeout(5000)
+    });
+    log("hermes.probe", { status: result.status, port: url.port || "default" });
+    await result.body?.cancel();
+  } catch (error) {
+    log("hermes.probe.failed", failureInfo(error));
+  }
+}
+
+async function askHermes(question, requestId, envelope) {
   const start = Date.now();
-  log("hermes.request.started", { requestId, questionLength: question.length });
-  const result = await fetch(endpoint, {
-    method: "POST",
+  const headers = sessionHeaders(envelope);
+  log("hermes.request.started", { requestId, questionLength: question.length,
+    sessionScoped: Boolean(headers["X-Hermes-Session-Id"]),
+    memoryScoped: Boolean(headers["X-Hermes-Session-Key"]) });
+  const result = await fetch(url, {
+    method: "POST", redirect: "error",
     headers: {
       Authorization: "Bearer " + HERMES_API_KEY,
+      ...headers,
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
       model: HERMES_MODEL,
       messages: [
-        { role: "system", content: "Du bist Family Agent. Antworte immer auf Deutsch. Sprich natürlich, freundlich und knapp. Formuliere Antworten so, dass Alexa sie gut vorlesen kann. Erfinde keine Informationen." },
+        { role: "system", content: "Du bist Family Agent. Antworte immer auf Deutsch. Antworte in höchstens drei kurzen Sätzen ohne Markdown. Die Antwort wird laut vorgelesen. Gib keine Geheimnisse oder privaten Nachrichten preis. Formuliere Antworten so, dass Alexa sie gut vorlesen kann. Erfinde keine Informationen." },
         { role: "user", content: question }
       ],
       temperature: 0.4
@@ -54,7 +103,7 @@ async function askHermes(question, requestId) {
   const data = await result.json();
   const answer = data?.choices?.[0]?.message?.content;
   if (typeof answer !== "string" || !answer.trim()) throw new Error("Empty Hermes response");
-  const text = answer.trim().slice(0, 7000).replace(/[\uD800-\uDBFF]$/, "");
+  const text = answer.trim().slice(0, 7000).replace(/[\\uD800-\\uDBFF]$/, "");
   log("hermes.response.success", { requestId, answerLength: text.length, durationMs: Date.now() - start });
   return text;
 }
@@ -116,11 +165,11 @@ const IntentHandler = {
         }
         log("alexa.ask_hermes", { requestId, questionLength: question.length });
         try {
-          const answer = await askHermes(question, requestId);
+          const answer = await askHermes(question, requestId, input.requestEnvelope);
           log("alexa.ask_hermes.success", { requestId });
           return speak(answer);
         } catch (error) {
-          log("alexa.ask_hermes.failed", { requestId, errorType: error.name });
+          log("alexa.ask_hermes.failed", { requestId, ...failureInfo(error) });
           return speak("Der Family Agent antwortet gerade nicht. Bitte versuche es noch einmal.");
         }
       }
@@ -172,6 +221,9 @@ app.post("/", (req, res, next) => {
 }, adapter.getRequestHandlers());
 
 if (require.main === module) {
-  app.listen(PORT, "0.0.0.0", () => log("server.started", { port: PORT, revision }));
+  app.listen(PORT, "0.0.0.0", () => {
+    log("server.started", { port: PORT, revision });
+    void checkHermes();
+  });
 }
 module.exports = { app, skill };
