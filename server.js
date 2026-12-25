@@ -28,7 +28,7 @@ function log(event, details = {}) {
 }
 
 async function askHermes(question) {
-  const baseUrl = HERMES_BASE_URL.replace(/\\/+$/, "");
+  const baseUrl = HERMES_BASE_URL.replace(/\/+$/, "");
   const endpoint = baseUrl.endsWith("/chat/completions")
     ? baseUrl
     : `${baseUrl}/chat/completions`;
