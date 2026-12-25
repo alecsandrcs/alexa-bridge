@@ -102,15 +102,37 @@ const RequestLoggingInterceptor = {
   }
 };
 
-function speak(text, shouldEndSession = true) {
-  return {
-    version: "1.0",
-    response: {
-      outputSpeech: { type: "PlainText", text },
-      shouldEndSession
-    }
+function speak(text, shouldEndSession = true, repromptText = null) {
+  const response = {
+    outputSpeech: { type: "PlainText", text },
+    shouldEndSession
   };
+
+  if (repromptText) {
+    response.reprompt = {
+      outputSpeech: { type: "PlainText", text: repromptText }
+    };
+  }
+
+  return { version: "1.0", response };
 }
+
+const ResponseLoggingInterceptor = {
+  process(_handlerInput, responseEnvelope) {
+    const response = responseEnvelope?.response || responseEnvelope || {};
+    const outputSpeech = response.outputSpeech || {};
+    const repromptSpeech = response.reprompt?.outputSpeech || {};
+
+    log("alexa.response.ready", {
+      shouldEndSession: response.shouldEndSession ?? null,
+      hasReprompt: Boolean(response.reprompt),
+      repromptSpeechType: repromptSpeech.type || null,
+      outputSpeechType: outputSpeech.type || null,
+      outputSpeechLength:
+        typeof outputSpeech.text === "string" ? outputSpeech.text.length : null
+    });
+  }
+};
 
 const LaunchHandler = {
   canHandle(input) {
@@ -118,7 +140,11 @@ const LaunchHandler = {
   },
   handle() {
     log("alexa.launch");
-    return speak("Hallo! Ich bin dein Family Agent. Was möchtest du wissen?", false);
+    return speak(
+      "Hallo! Ich bin dein Family Agent. Was möchtest du wissen?",
+      false,
+      "Du kannst jetzt deine Frage stellen. Beginne zum Beispiel mit: Frage, wie spät ist es?"
+    );
   }
 };
 
@@ -202,6 +228,7 @@ const ErrorHandler = {
 const skill = Alexa.SkillBuilders.custom()
   .withSkillId(ALEXA_SKILL_ID)
   .addRequestInterceptors(RequestLoggingInterceptor)
+  .addResponseInterceptors(ResponseLoggingInterceptor)
   .addRequestHandlers(
     LaunchHandler,
     AskHermesHandler,
