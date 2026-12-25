@@ -16,7 +16,7 @@ for (const [name, value] of Object.entries({
   HERMES_MODEL,
   ALEXA_SKILL_ID
 })) {
-  if (!value) throw new Error(\`Missing required environment variable: \${name}\`);
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
 }
 
 async function askHermes(question) {
