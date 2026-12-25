@@ -125,7 +125,7 @@ async function askHermes(question, requestId, envelope) {
       ],
       temperature: 0.4
     }),
-    signal: AbortSignal.timeout(6000)
+    signal: AbortSignal.timeout(120000)
   });
   log("hermes.response.received", { requestId, status: result.status, durationMs: Date.now() - start });
   if (!result.ok) {
