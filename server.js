@@ -23,12 +23,12 @@ async function askHermes(question) {
   const baseUrl = HERMES_BASE_URL.replace(/\/+$/, "");
   const endpoint = baseUrl.endsWith("/chat/completions")
     ? baseUrl
-    : \`\${baseUrl}/chat/completions\`;
+    : `${baseUrl}/chat/completions`;
 
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
-      Authorization: \`Bearer \${HERMES_API_KEY}\`,
+      Authorization: `Bearer ${HERMES_API_KEY}`,
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
@@ -51,7 +51,7 @@ async function askHermes(question) {
 
   if (!response.ok) {
     const details = (await response.text()).slice(0, 1000);
-    throw new Error(\`Hermes API error \${response.status}: \${details}\`);
+    throw new Error(`Hermes API error ${response.status}: ${details}`);
   }
 
   const data = await response.json();
@@ -167,5 +167,5 @@ app.get("/health", (_req, res) => {
 app.post("/", adapter.getRequestHandlers());
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(\`Alexa Bridge listening on port \${PORT}\`);
+  console.log(`Alexa Bridge listening on port ${PORT}`);
 });
